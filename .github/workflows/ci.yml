@@ -76,7 +76,8 @@ jobs:
           script: |
             npm run validate:expo:android
             npm run test:expo-launch:android
-      # Shows disk/inode usage and the emulator SDK directories on failure.
+      # Shows whether a failed job ran out of disk space or inodes, or has an
+      # incomplete emulator package.
       - name: Report runner state after a failure
         if: failure()
         run: |
