@@ -1,0 +1,65 @@
+# Copyright Elastic Technologies Inc. and/or licensed to
+# Elastic Technologies Inc. under one or more contributor license
+# agreements. See the NOTICE file distributed with this work for
+# additional information regarding copyright ownership.
+# Elastic Technologies Inc. licenses this file to you under the Apache
+# License, Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License. You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Sync main into staging
+
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sync-main-into-staging
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Compare main with staging
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ahead=$(gh api "repos/${GH_REPO}/compare/staging...main" --jq '.ahead_by')
+          echo "ahead=$ahead" >> "$GITHUB_OUTPUT"
+          if [[ "$ahead" == "0" ]]; then
+            echo "staging already contains main."
+          fi
+      # Pull requests opened with GITHUB_TOKEN do not start CI.
+      - name: Get repository pull request token
+        if: steps.compare.outputs.ahead != '0'
+        id: repository-token
+        uses: elastic/oblt-actions/github/create-token@v1
+      - name: Sync main into staging
+        if: steps.compare.outputs.ahead != '0'
+        env:
+          GH_TOKEN: ${{ steps.repository-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pr_url=$(gh api --method GET "repos/${GH_REPO}/pulls" \
+            -f state=open -f base=staging -f head="${GH_REPO%%/*}:main" \
+            --jq '.[0].html_url // empty')
+          if [[ -z "$pr_url" ]]; then
+            pr_url=$(gh pr create --repo "$GH_REPO" --head main --base staging \
+              --title "Sync main into staging" \
+              --body "Merge the latest changes from main into staging.")
+          fi
+          gh pr merge "$pr_url" --repo "$GH_REPO" --auto --merge
