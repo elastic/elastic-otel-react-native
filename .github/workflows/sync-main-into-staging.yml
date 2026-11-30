@@ -14,12 +14,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+---
 name: Sync main into staging
 
 on:
   schedule:
     - cron: "0 5 * * *"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: sync-main-into-staging
@@ -36,30 +40,30 @@ jobs:
         id: compare
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+        shell: bash
         run: |
-          ahead=$(gh api "repos/${GH_REPO}/compare/staging...main" --jq '.ahead_by')
+          ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/staging...main" --jq '.ahead_by')
           echo "ahead=$ahead" >> "$GITHUB_OUTPUT"
-          if [[ "$ahead" == "0" ]]; then
-            echo "staging already contains main."
-          fi
-      # Pull requests opened with GITHUB_TOKEN do not start CI.
-      - name: Get repository pull request token
+
+      # PRs opened with GITHUB_TOKEN do not start CI.
+      - name: Get sync token
         if: steps.compare.outputs.ahead != '0'
-        id: repository-token
+        id: token
         uses: elastic/oblt-actions/github/create-token@v1
-      - name: Sync main into staging
+
+      - name: Open or reuse the sync pull request
         if: steps.compare.outputs.ahead != '0'
         env:
-          GH_TOKEN: ${{ steps.repository-token.outputs.token }}
-          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        shell: bash
         run: |
-          pr_url=$(gh api --method GET "repos/${GH_REPO}/pulls" \
-            -f state=open -f base=staging -f head="${GH_REPO%%/*}:main" \
-            --jq '.[0].html_url // empty')
-          if [[ -z "$pr_url" ]]; then
-            pr_url=$(gh pr create --repo "$GH_REPO" --head main --base staging \
-              --title "Sync main into staging" \
-              --body "Merge the latest changes from main into staging.")
+          pull_request=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f base=staging -f "head=$GITHUB_REPOSITORY_OWNER:main" \
+            --jq '.[0].number // empty')
+          if [[ -z "$pull_request" ]]; then
+            pull_request=$(gh pr create --repo "$GITHUB_REPOSITORY" \
+              --head main --base staging \
+              --title 'Merge main into staging' \
+              --body 'Keep staging current with changes from main.')
           fi
-          gh pr merge "$pr_url" --repo "$GH_REPO" --auto --merge
+          gh pr merge "$pull_request" --repo "$GITHUB_REPOSITORY" --auto --merge
