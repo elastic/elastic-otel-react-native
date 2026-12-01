@@ -54,27 +54,37 @@ jobs:
       ORG_GRADLE_PROJECT_reactNativeArchitectures: x86_64
     steps:
       - uses: actions/checkout@v7
-      # Removes unused preinstalled toolchains; the API 36 emulator needs the space.
-      - name: Free disk space for the Android emulator
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-          df -h /
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
       - name: npm ci
         run: npm ci
-      - name: npm run validate:expo:android
-        run: npm run validate:expo:android
       - name: Enable KVM for the Android emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      # The API level matches the Expo fixture's targetSdkVersion.
-      - name: npm run test:expo-launch:android
+      # API 26 is the Expo fixture's minSdkVersion. Running the Expo Android
+      # build inside script keeps the runner's Android SDK untouched until the
+      # emulator step finishes installing packages and creating the AVD.
+      - name: Validate and launch the Expo Android fixture
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 36
+          api-level: 26
           arch: x86_64
-          script: npm run test:expo-launch:android
+          script: |
+            npm run validate:expo:android
+            npm run test:expo-launch:android
+      # Shows whether a failed job ran out of disk space or inodes, or has an
+      # incomplete emulator package.
+      - name: Report runner state after a failure
+        if: failure()
+        run: |
+          df -h /
+          df -i /
+          ls -la "$ANDROID_HOME/emulator" || true
+          ls -la "$ANDROID_HOME/emulator/lib" || true
 
   expo-ios:
     runs-on: macos-latest

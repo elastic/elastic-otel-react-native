@@ -402,12 +402,20 @@ async function launchAndroid() {
     console.log(`Launching Android ${release.name} Release: ${release.apk}`);
     try {
       adb('install', '-r', release.apk);
-      adb('logcat', '-c');
+      const marker = `EDOT-EXPO-LAUNCH-${release.name}`;
+      adb('shell', 'log', '-t', 'ReactNativeJS', marker);
       adb('shell', 'am', 'start', '-W', '-n', `${APP_ID}/.MainActivity`);
-      await waitForReady(
-        () => adb('logcat', '-d', '-s', 'ReactNativeJS', 'AndroidRuntime'),
-        `android ${release.name}`,
-      );
+      await waitForReady(() => {
+        const log = adb(
+          'logcat',
+          '-d',
+          '-s',
+          'ReactNativeJS',
+          'AndroidRuntime',
+        );
+        const markerIndex = log.lastIndexOf(marker);
+        return markerIndex === -1 ? '' : log.slice(markerIndex + marker.length);
+      }, `android ${release.name}`);
     } finally {
       run('adb', ['-s', serial, 'shell', 'am', 'force-stop', APP_ID]);
       run('adb', ['-s', serial, 'uninstall', APP_ID]);
