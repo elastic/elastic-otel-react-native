@@ -49,6 +49,7 @@ const ALLOWED_BRIDGE_EXPORTS = new Set([
   'getStatus',
   'initialize',
   'recordWidgetClick',
+  'recordWidgetScroll',
   'startSpan',
 ]);
 

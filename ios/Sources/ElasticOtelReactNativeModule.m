@@ -58,4 +58,11 @@ RCT_EXTERN__BLOCKING_SYNCHRONOUS_METHOD(recordJavaScriptCrash
                                          : (NSString *)stacktrace timestamp
                                          : (double)timestamp)
 
+RCT_EXTERN_METHOD(recordWidgetScroll
+                  : (NSString *)widgetId widgetName
+                  : (NSString * _Nullable)widgetName timestamp
+                  : (double)timestamp resolver
+                  : (RCTPromiseResolveBlock)resolve rejecter
+                  : (RCTPromiseRejectBlock)reject)
+
 @end
