@@ -1,0 +1,70 @@
+# Copyright Elastic Technologies Inc. and/or licensed to
+# Elastic Technologies Inc. under one or more contributor license
+# agreements. See the NOTICE file distributed with this work for
+# additional information regarding copyright ownership.
+# Elastic Technologies Inc. licenses this file to you under the Apache
+# License, Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License. You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+---
+name: Sync main into staging
+
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-main-into-staging
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Compare main with staging
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/staging...main" --jq '.ahead_by')
+          echo "ahead=$ahead" >> "$GITHUB_OUTPUT"
+
+      # PRs opened with GITHUB_TOKEN do not start CI.
+      - name: Get sync token
+        if: steps.compare.outputs.ahead != '0'
+        id: token
+        uses: elastic/oblt-actions/github/create-token@v1
+
+      - name: Open or reuse the sync pull request
+        if: steps.compare.outputs.ahead != '0'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        shell: bash
+        run: |
+          pull_request=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f base=staging -f "head=$GITHUB_REPOSITORY_OWNER:main" \
+            --jq '.[0].number // empty')
+          if [[ -z "$pull_request" ]]; then
+            pull_request=$(gh pr create --repo "$GITHUB_REPOSITORY" \
+              --head main --base staging \
+              --title 'Merge main into staging' \
+              --body 'Keep staging current with changes from main.')
+          fi
+          gh pr merge "$pull_request" --repo "$GITHUB_REPOSITORY" --auto --merge

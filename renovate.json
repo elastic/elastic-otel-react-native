@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["local>elastic/renovate-config"],
-  "addLabels": ["dependencies"],
+  "addLabels": ["dependencies", "oblt-aw/ai/merge-ready"],
   "ignorePaths": [
     ".github/workflows/**",
     "expo-fixture/**",
@@ -10,6 +10,11 @@
   "prHourlyLimit": 0,
   "prConcurrentLimit": 0,
   "packageRules": [
+    {
+      "description": "Distributed oblt-aw client triggers — pins owned by distribute-client-workflow",
+      "enabled": false,
+      "matchFileNames": [".github/workflows/trigger-*-aw-*.yml"]
+    },
     {
       "matchDepTypes": ["peerDependencies"],
       "enabled": false
