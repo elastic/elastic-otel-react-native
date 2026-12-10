@@ -285,6 +285,10 @@ AppRegistry.registerComponent('MyApp', () => App);
 Capture is on by default. To turn it off, call
 `initialize({ captureErrors: false })`.
 
+On Android, each captured JavaScript crash produces one crash record. If
+JavaScript capture is disabled or has not started, a JavaScript crash produces
+no crash record.
+
 The capture records the error and then calls the error handler that was
 installed before it, so whether your app terminates does not change.
 
