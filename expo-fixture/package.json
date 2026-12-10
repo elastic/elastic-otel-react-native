@@ -6,9 +6,9 @@
   "dependencies": {
     "@elastic/otel-react-native": "file:..",
     "babel-preset-expo": "58.0.22",
-    "expo": "58.1.0",
+    "expo": "58.1.1",
     "expo-build-properties": "58.0.12",
     "react": "19.3.0",
-    "react-native": "0.88.1"
+    "react-native": "0.88.2"
   }
 }
