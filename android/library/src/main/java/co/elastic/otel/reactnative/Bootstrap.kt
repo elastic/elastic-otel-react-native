@@ -231,6 +231,7 @@ object ElasticOtelReactNative {
                 .setExportAuthentication(validated.authentication)
                 .setExportProtocol(validated.protocol)
                 .setServiceName(validated.serviceName)
+                .addLogRecordExporterInterceptor(javaScriptCrashWrapperFilter())
                 .apply {
                     validated.sessionSampleRate?.let(::setSessionSampleRate)
                     validated.serviceVersion?.let(::setServiceVersion)
