@@ -16,6 +16,7 @@
 
 import OpenTelemetryApi
 import OpenTelemetrySdk
+import PersistenceExporter
 import XCTest
 
 @testable import ElasticOtelReactNativeCore
@@ -59,6 +60,17 @@ private let rejectedResourceAttributeKeys = [
 ]
 
 final class BootstrapTests: XCTestCase {
+  func testStoragePresetIsTheDefaultWithSynchronousWrites() {
+    XCTAssertNotEqual(
+      instrumentationConfiguration().storageConfiguration,
+      PersistencePerformancePreset.default
+    )
+    XCTAssertEqual(
+      instrumentationConfiguration(synchronousWrite: false).storageConfiguration,
+      PersistencePerformancePreset.default
+    )
+  }
+
   func testLogFilterDropsOnlyTheNativeJavaScriptCrashWrapper() {
     let wrapper = "*** Terminating app due to uncaught exception "
       + "'RCTFatalException: Unhandled JS Exception: boom'\nNative backtrace"

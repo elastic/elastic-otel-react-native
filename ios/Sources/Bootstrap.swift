@@ -245,6 +245,35 @@ func shouldIncludeLogRecord(_ record: ReadableLogRecord) -> Bool {
   )
 }
 
+// EDOT iOS persists telemetry before export. Its default storage preset
+// (OpenTelemetry Swift's `.lowRuntimeImpact`) only queues each file write, so
+// a flushed JavaScript crash record could still be lost when React Native
+// aborts right after. These are the same values with synchronous writes,
+// which run on the processors' background export threads.
+func instrumentationConfiguration(
+  synchronousWrite: Bool = true
+) -> InstrumentationConfiguration {
+  InstrumentationConfigBuilder()
+    .withPersistentStorageConfiguration(
+      .init(
+        maxFileSize: 4 * 1_024 * 1_024,
+        maxDirectorySize: 512 * 1_024 * 1_024,
+        maxFileAgeForWrite: 4.75,
+        minFileAgeForRead: 4.75 + 0.5,
+        maxFileAgeForRead: 18 * 60 * 60,
+        maxObjectsInFile: 500,
+        maxObjectSize: 256 * 1_024,
+        synchronousWrite: synchronousWrite,
+        initialExportDelay: 5,
+        defaultExportDelay: 5,
+        minExportDelay: 1,
+        maxExportDelay: 20,
+        exportDelayChangeRate: 0.1
+      )
+    )
+    .build()
+}
+
 public enum ElasticOtelReactNative {
   private static let lifecycle = AgentLifecycle<ElasticApmAgent>()
 
@@ -294,7 +323,10 @@ public enum ElasticOtelReactNative {
         builder.withSessionSampleRate(sessionSampleRate)
       }
 
-      ElasticApmAgent.start(with: builder.build())
+      ElasticApmAgent.start(
+        with: builder.build(),
+        instrumentationConfiguration()
+      )
       guard let agent = ElasticApmAgent.shared() else {
         throw BootstrapException("EDOT iOS failed to initialize.")
       }

@@ -17,6 +17,7 @@
 import Foundation
 import OpenTelemetryApi
 import OpenTelemetrySdk
+import PersistenceExporter
 import XCTest
 
 @testable import ElasticOtelReactNativeCore
@@ -228,9 +229,22 @@ final class TelemetryTests: XCTestCase {
     XCTAssertFalse(record.spanContext?.isValid ?? false)
   }
 
-  func testJavaScriptCrashReachesTheExporterBeforeReturning() {
-    let processor = BatchLogRecordProcessor(
+  func testJavaScriptCrashIsOnDiskBeforeReturning() throws {
+    let storage = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(
+      at: storage,
+      withIntermediateDirectories: true
+    )
+    defer { try? FileManager.default.removeItem(at: storage) }
+    let persistence = PersistenceLogExporterDecorator(
       logRecordExporter: logExporter,
+      storageURL: storage,
+      exportCondition: { false },
+      performancePreset: instrumentationConfiguration().storageConfiguration
+    )
+    let processor = BatchLogRecordProcessor(
+      logRecordExporter: persistence,
       scheduleDelay: 3_600
     )
     let loggerProvider = LoggerProviderBuilder()
@@ -252,8 +266,30 @@ final class TelemetryTests: XCTestCase {
       )
     )
 
-    XCTAssertEqual(logExporter.finished.count, 1)
-    XCTAssertEqual(logExporter.finished.first?.eventName, "app.crash")
+    let records = try persistedLogRecords(in: storage)
+    XCTAssertEqual(records.count, 1)
+    XCTAssertEqual(records.first?.eventName, "app.crash")
+    XCTAssertEqual(
+      records.first?.attributes["elastic.exception.source"],
+      .string("javascript")
+    )
+  }
+
+  // The persistence exporter stores batches as comma-terminated JSON arrays.
+  private func persistedLogRecords(in directory: URL) throws -> [ReadableLogRecord] {
+    let files = try FileManager.default.contentsOfDirectory(
+      at: directory,
+      includingPropertiesForKeys: nil
+    )
+    return try files.flatMap { file -> [ReadableLogRecord] in
+      var data = Data("[".utf8)
+      data.append(try Data(contentsOf: file))
+      data.append(Data("null]".utf8))
+      return try JSONDecoder()
+        .decode([[ReadableLogRecord]?].self, from: data)
+        .compactMap { $0 }
+        .flatMap { $0 }
+    }
   }
 
   func testJavaScriptCrashAcceptsAnEmptyMessageAndStacktrace() {
