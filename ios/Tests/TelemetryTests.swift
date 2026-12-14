@@ -230,6 +230,54 @@ final class TelemetryTests: XCTestCase {
   }
 
   func testJavaScriptCrashIsOnDiskBeforeReturning() throws {
+    try withPersistedLogRecords { storage, crashes, _ in
+      XCTAssertTrue(
+        crashes.recordJavaScriptCrash(
+          type: "Error",
+          message: "boom",
+          stacktrace: "at app:1",
+          timestamp: 1_234
+        )
+      )
+
+      let records = try persistedLogRecords(in: storage)
+      XCTAssertEqual(records.count, 1)
+      XCTAssertEqual(records.first?.eventName, "app.crash")
+      XCTAssertEqual(
+        records.first?.attributes["elastic.exception.source"],
+        .string("javascript")
+      )
+    }
+  }
+
+  func testJavaScriptCrashIsOnDiskAfterPendingRecordsAboveTheBatchSizeLimit() throws {
+    try withPersistedLogRecords { storage, crashes, loggerProvider in
+      let logger = loggerProvider.loggerBuilder(instrumentationScopeName: "app").build()
+      for _ in 0..<64 {
+        logger.logRecordBuilder()
+          .setBody(.string(String(repeating: "x", count: 8 * 1_024)))
+          .emit()
+      }
+
+      XCTAssertTrue(
+        crashes.recordJavaScriptCrash(
+          type: "Error",
+          message: "boom",
+          stacktrace: "at app:1",
+          timestamp: 1_234
+        )
+      )
+
+      XCTAssertEqual(
+        try persistedLogRecords(in: storage).map(\.eventName),
+        ["app.crash"]
+      )
+    }
+  }
+
+  private func withPersistedLogRecords(
+    _ body: (URL, CrashTelemetry, LoggerProvider) throws -> Void
+  ) throws {
     let storage = FileManager.default.temporaryDirectory
       .appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(
@@ -256,23 +304,7 @@ final class TelemetryTests: XCTestCase {
       openTelemetry: { OpenTelemetry.instance },
       flushLogRecords: { _ = processor.forceFlush() }
     )
-
-    XCTAssertTrue(
-      crashes.recordJavaScriptCrash(
-        type: "Error",
-        message: "boom",
-        stacktrace: "at app:1",
-        timestamp: 1_234
-      )
-    )
-
-    let records = try persistedLogRecords(in: storage)
-    XCTAssertEqual(records.count, 1)
-    XCTAssertEqual(records.first?.eventName, "app.crash")
-    XCTAssertEqual(
-      records.first?.attributes["elastic.exception.source"],
-      .string("javascript")
-    )
+    try body(storage, crashes, loggerProvider)
   }
 
   // The persistence exporter stores batches as comma-terminated JSON arrays.

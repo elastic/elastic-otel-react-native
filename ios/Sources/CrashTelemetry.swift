@@ -52,6 +52,10 @@ final class CrashTelemetry {
         "elastic.exception.source": .string(javaScriptExceptionSource)
       ]
 
+      // Persisted storage writes each flushed batch as one object and drops
+      // a batch above its size limit, so pending records are flushed first
+      // and the crash record is persisted in a batch of its own.
+      flushLogRecords()
       try openTelemetry().loggerProvider
         .loggerBuilder(instrumentationScopeName: crashInstrumentationScope)
         .build()
