@@ -232,6 +232,19 @@ func resourceAttributesInterceptor(
   }
 }
 
+func shouldIncludeLogRecord(_ record: ReadableLogRecord) -> Bool {
+  guard
+    record.instrumentationScopeInfo.name == "PLCrashReporter",
+    record.eventName == crashEventName,
+    case let .string(stacktrace)? = record.attributes["exception.stacktrace"]
+  else {
+    return true
+  }
+  return !stacktrace.contains(
+    "uncaught exception 'RCTFatalException: Unhandled JS Exception:"
+  )
+}
+
 public enum ElasticOtelReactNative {
   private static let lifecycle = AgentLifecycle<ElasticApmAgent>()
 
@@ -262,6 +275,7 @@ public enum ElasticOtelReactNative {
 
       let builder = AgentConfigBuilder()
         .withExportUrl(validated.exportUrl)
+        .addLogFilter(shouldIncludeLogRecord)
         .useConnectionType(
           validated.transport == .http ? .http : .grpc
         )

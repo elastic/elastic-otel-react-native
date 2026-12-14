@@ -228,6 +228,34 @@ final class TelemetryTests: XCTestCase {
     XCTAssertFalse(record.spanContext?.isValid ?? false)
   }
 
+  func testJavaScriptCrashReachesTheExporterBeforeReturning() {
+    let processor = BatchLogRecordProcessor(
+      logRecordExporter: logExporter,
+      scheduleDelay: 3_600
+    )
+    let loggerProvider = LoggerProviderBuilder()
+      .with(processors: [processor])
+      .build()
+    OpenTelemetry.registerLoggerProvider(loggerProvider: loggerProvider)
+    defer { processor.shutdown() }
+    let crashes = CrashTelemetry(
+      openTelemetry: { OpenTelemetry.instance },
+      flushLogRecords: { _ = processor.forceFlush() }
+    )
+
+    XCTAssertTrue(
+      crashes.recordJavaScriptCrash(
+        type: "Error",
+        message: "boom",
+        stacktrace: "at app:1",
+        timestamp: 1_234
+      )
+    )
+
+    XCTAssertEqual(logExporter.finished.count, 1)
+    XCTAssertEqual(logExporter.finished.first?.eventName, "app.crash")
+  }
+
   func testJavaScriptCrashAcceptsAnEmptyMessageAndStacktrace() {
     XCTAssertTrue(
       crashes.recordJavaScriptCrash(

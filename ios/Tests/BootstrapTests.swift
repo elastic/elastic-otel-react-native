@@ -59,6 +59,42 @@ private let rejectedResourceAttributeKeys = [
 ]
 
 final class BootstrapTests: XCTestCase {
+  func testLogFilterDropsOnlyTheNativeJavaScriptCrashWrapper() {
+    let wrapper = "*** Terminating app due to uncaught exception "
+      + "'RCTFatalException: Unhandled JS Exception: boom'\nNative backtrace"
+    let records: [(String, String?, AttributeValue?, Bool)] = [
+      ("PLCrashReporter", "app.crash", .string(wrapper), false),
+      (
+        "PLCrashReporter", "app.crash",
+        .string("uncaught exception 'RCTFatalException: Could not load bundle'"), true
+      ),
+      (
+        "PLCrashReporter", "app.crash",
+        .string("uncaught exception 'NSInvalidArgumentException: bad argument'"), true
+      ),
+      ("@elastic/otel-react-native", "app.crash", .string("at app:1"), true),
+      ("@elastic/otel-react-native", "app.crash", .string(wrapper), true),
+      ("PLCrashReporter", "other.event", .string(wrapper), true),
+      ("PLCrashReporter", nil, .string(wrapper), true),
+      ("PLCrashReporter", "app.crash", nil, true),
+      ("PLCrashReporter", "app.crash", .int(42), true),
+    ]
+
+    for (scope, event, stacktrace, expected) in records {
+      let record = ReadableLogRecord(
+        resource: Resource(),
+        instrumentationScopeInfo: InstrumentationScopeInfo(name: scope),
+        timestamp: Date(timeIntervalSince1970: 1),
+        attributes: stacktrace.map { ["exception.stacktrace": $0] } ?? [:],
+        eventName: event
+      )
+      XCTAssertEqual(
+        shouldIncludeLogRecord(record), expected,
+        "scope=\(scope), event=\(event ?? "nil"), stacktrace=\(String(describing: stacktrace))"
+      )
+    }
+  }
+
   func testValidatesAndNormalizesConfiguration() throws {
     let validated = try BootstrapValidator.validate(
       BootstrapConfiguration(

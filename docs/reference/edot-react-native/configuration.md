@@ -285,8 +285,9 @@ AppRegistry.registerComponent('MyApp', () => App);
 Capture is on by default. To turn it off, call
 `initialize({ captureErrors: false })`.
 
-Each captured JavaScript crash produces one crash record. When capture is off,
-JavaScript crashes produce no crash record.
+Each captured JavaScript crash produces one crash record. On iOS, the SDK
+attempts to export this record before the app terminates. When capture is off
+or `initialize()` has not been called, JavaScript crashes produce no crash record.
 
 The capture records the error and then calls the error handler that was
 installed before it, so whether your app terminates does not change.
