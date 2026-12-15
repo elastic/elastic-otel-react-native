@@ -1,6 +1,6 @@
 {
   "name": "@elastic/otel-react-native",
-  "version": "0.3.0-SNAPSHOT",
+  "version": "0.4.0-SNAPSHOT",
   "description": "React Native bridge for EDOT Android and EDOT iOS",
   "license": "Apache-2.0",
   "homepage": "https://github.com/elastic/elastic-otel-react-native#readme",
@@ -103,8 +103,8 @@
     "@react-native-community/cli": "21.1.1",
     "@react-native-community/cli-platform-android": "21.1.1",
     "@react-native-community/cli-platform-ios": "21.1.1",
-    "@react-native/babel-preset": "0.88.1",
-    "@react-native/jest-preset": "0.88.1",
+    "@react-native/babel-preset": "0.88.2",
+    "@react-native/jest-preset": "0.88.2",
     "@types/jest": "30.0.0",
     "@types/react": "19.3.2",
     "@typescript/typescript6": "6.0.2",

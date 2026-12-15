@@ -28,6 +28,20 @@ To check for security updates, go to [Security announcements for the Elastic sta
 
 % next_release_notes
 
+## 0.3.0 [edot-react-native-030-release-notes]
+
+**Release date:** December 14, 2026
+
+### Features and enhancements [edot-react-native-030-features-enhancements]
+
+- Add scroll interaction instrumentation on Android and iOS via the Babel plugin (`ScrollView`, `FlatList`, `SectionList`, `VirtualizedList`) and the `recordWidgetScroll` API: [#101](https://github.com/elastic/elastic-otel-react-native/pull/101)
+- Add `initialize()` to capture uncaught fatal JavaScript exceptions as `app.crash` records on Android and iOS: [#104](https://github.com/elastic/elastic-otel-react-native/pull/104)
+
+### Fixes [edot-react-native-030-fixes]
+
+- Fix the Expo config plugin error message for unsupported Java and Objective-C native files to recommend regenerating Kotlin/Swift native projects: [#84](https://github.com/elastic/elastic-otel-react-native/pull/84)
+- Prevent duplicate Android `app.crash` records for uncaught JavaScript exceptions by dropping React Native's native `JavascriptException` wrapper: [#138](https://github.com/elastic/elastic-otel-react-native/pull/138)
+
 ## 0.2.0 [edot-react-native-020-release-notes]
 
 **Release date:** November 12, 2026
