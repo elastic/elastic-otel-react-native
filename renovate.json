@@ -26,6 +26,11 @@
       "postUpdateOptions": ["npmInstallTwice"]
     },
     {
+      "description": "@react-native/jest-preset 0.89 requires @babel/core 7 as a peer, which conflicts with the project's Babel 8. 0.88.2 declares no Babel peer and runs the component tests on React Native 0.89.",
+      "matchPackageNames": ["@react-native/jest-preset"],
+      "allowedVersions": "<0.89.0"
+    },
+    {
       "description": "ios/Package.swift declares only a minimum for opentelemetry-swift-core; hosts resolve its version through EDOT iOS.",
       "matchDepNames": ["open-telemetry/opentelemetry-swift-core"],
       "enabled": false
