@@ -28,6 +28,16 @@ To check for security updates, go to [Security announcements for the Elastic sta
 
 % next_release_notes
 
+## 0.4.0 [edot-react-native-040-release-notes]
+
+**Release date:** December 15, 2026
+
+- Update EDOT iOS (`elastic/apm-agent-ios`) to 2.4.0: [#145](https://github.com/elastic/elastic-otel-react-native/pull/145)
+
+### Fixes [edot-react-native-040-fixes]
+
+- Persist iOS `app.crash` records for uncaught JavaScript exceptions before app termination and drop React Native's native `RCTFatalException` wrapper: [#143](https://github.com/elastic/elastic-otel-react-native/pull/143)
+
 ## 0.3.0 [edot-react-native-030-release-notes]
 
 **Release date:** December 14, 2026

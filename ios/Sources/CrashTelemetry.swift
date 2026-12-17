@@ -14,6 +14,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import ElasticApm
 import OpenTelemetryApi
 
 let crashInstrumentationScope = "@elastic/otel-react-native"
@@ -23,8 +24,14 @@ let javaScriptExceptionSource = "javascript"
 final class CrashTelemetry {
   private let openTelemetry: () throws -> OpenTelemetry
 
-  init(openTelemetry: @escaping () throws -> OpenTelemetry) {
+  private let flushLogRecords: () -> Void
+
+  init(
+    openTelemetry: @escaping () throws -> OpenTelemetry,
+    flushLogRecords: @escaping () -> Void = ElasticApmAgent.flushLogRecords
+  ) {
     self.openTelemetry = openTelemetry
+    self.flushLogRecords = flushLogRecords
   }
 
   /// Emits the crash record of an uncaught JavaScript exception. Returns
@@ -45,6 +52,10 @@ final class CrashTelemetry {
         "elastic.exception.source": .string(javaScriptExceptionSource)
       ]
 
+      // Persisted storage writes each flushed batch as one object and drops
+      // a batch above its size limit, so pending records are flushed first
+      // and the crash record is persisted in a batch of its own.
+      flushLogRecords()
       try openTelemetry().loggerProvider
         .loggerBuilder(instrumentationScopeName: crashInstrumentationScope)
         .build()
@@ -55,6 +66,7 @@ final class CrashTelemetry {
         .setSpanContext(invalidSpanContext)
         .setAttributes(attributes)
         .emit()
+      flushLogRecords()
       return true
     } catch {
       return false
