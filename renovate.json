@@ -26,6 +26,11 @@
       "postUpdateOptions": ["npmInstallTwice"]
     },
     {
+      "description": "React Native compiles apps with Babel 7: its template, Babel preset, Metro transformer and Jest preset require @babel/core 7. Keep the root and fixture on Babel 7 until React Native adopts Babel 8.",
+      "matchPackageNames": ["@babel/core", "@babel/runtime"],
+      "allowedVersions": "<8.0.0"
+    },
+    {
       "description": "ios/Package.swift declares only a minimum for opentelemetry-swift-core; hosts resolve its version through EDOT iOS.",
       "matchDepNames": ["open-telemetry/opentelemetry-swift-core"],
       "enabled": false
