@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["local>elastic/renovate-config"],
-  "addLabels": ["dependencies", "oblt-aw/ai/merge-ready"],
+  "addLabels": ["dependencies"],
   "ignorePaths": [
     ".github/workflows/**",
     "expo-fixture/**",
@@ -24,6 +24,11 @@
       "matchPackageNames": ["react-native", "@react-native/**", "react"],
       "groupName": "react-native",
       "postUpdateOptions": ["npmInstallTwice"]
+    },
+    {
+      "description": "React Native compiles apps with Babel 7: its template, Babel preset, Metro transformer and Jest preset require @babel/core 7. Keep the root and fixture on Babel 7 until React Native adopts Babel 8.",
+      "matchPackageNames": ["@babel/core", "@babel/runtime"],
+      "allowedVersions": "<8.0.0"
     },
     {
       "description": "ios/Package.swift declares only a minimum for opentelemetry-swift-core; hosts resolve its version through EDOT iOS.",
