@@ -23,6 +23,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.module.annotations.ReactModule
 
 @ReactModule(name = ElasticOtelReactNativeModule.NAME)
@@ -33,6 +34,7 @@ class ElasticOtelReactNativeModule(
     private val telemetry = ManualTelemetry(openTelemetry = openTelemetry)
     private val interactions = InteractionTelemetry(openTelemetry = openTelemetry)
     private val crashes = CrashTelemetry(openTelemetry = openTelemetry)
+    private val replay = SessionReplay(openTelemetry = openTelemetry)
 
     override fun getName(): String = NAME
 
@@ -86,7 +88,11 @@ class ElasticOtelReactNativeModule(
         message: String,
         stacktrace: String,
         timestamp: Double,
-    ): Boolean = crashes.recordJavaScriptCrash(type, message, stacktrace, timestamp)
+    ): Boolean {
+        val recorded = crashes.recordJavaScriptCrash(type, message, stacktrace, timestamp)
+        replay.triggerErrorReplaySafely()
+        return recorded
+    }
 
     @ReactMethod
     fun recordWidgetScroll(
@@ -98,6 +104,60 @@ class ElasticOtelReactNativeModule(
         resolve(promise) {
             interactions.recordWidgetScroll(widgetId, widgetName, timestamp)
             null
+        }
+    }
+
+    @ReactMethod
+    fun configureReplay(options: ReadableMap, promise: Promise) {
+        resolve(promise) {
+            replay.configure(options)
+            null
+        }
+    }
+
+    @ReactMethod
+    fun setScreenName(screenName: String?, promise: Promise) {
+        resolve(promise) {
+            replay.setScreenName(screenName)
+            null
+        }
+    }
+
+    @ReactMethod
+    fun pauseReplay(promise: Promise) {
+        resolve(promise) {
+            replay.pause()
+            null
+        }
+    }
+
+    @ReactMethod
+    fun resumeReplay(promise: Promise) {
+        resolve(promise) {
+            replay.resume()
+            null
+        }
+    }
+
+    @ReactMethod
+    fun flushReplay(promise: Promise) {
+        resolve(promise) {
+            replay.flush()
+            null
+        }
+    }
+
+    @ReactMethod
+    fun isReplayRecording(promise: Promise) {
+        resolve(promise) {
+            replay.isRecording()
+        }
+    }
+
+    @ReactMethod
+    fun triggerErrorReplay(promise: Promise) {
+        resolve(promise) {
+            replay.triggerErrorReplay()
         }
     }
 

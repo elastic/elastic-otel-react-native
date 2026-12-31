@@ -24,6 +24,8 @@ import co.elastic.otel.android.api.ElasticOtelAgent
 import co.elastic.otel.android.connectivity.Authentication
 import co.elastic.otel.android.exporters.configuration.ExportProtocol
 import co.elastic.otel.android.interceptor.Interceptor
+import co.elastic.otel.android.replay.ElasticSessionReplay
+import co.elastic.otel.android.replay.ReplayConfiguration
 import io.opentelemetry.sdk.resources.Resource
 import java.net.URI
 
@@ -41,6 +43,7 @@ data class BootstrapConfiguration(
     val protocol: Transport = Transport.HTTP,
     val sessionSampleRate: Double? = null,
     val resourceAttributes: Map<String, String>,
+    val replay: ReplayConfiguration? = null,
 )
 
 sealed class AuthenticationConfiguration {
@@ -79,6 +82,7 @@ internal data class ValidatedBootstrapConfiguration(
     val serviceVersion: String?,
     val deploymentEnvironmentName: String?,
     val otherResourceAttributes: Map<String, String>,
+    val replay: ReplayConfiguration? = null,
 )
 
 internal object BootstrapValidator {
@@ -133,6 +137,7 @@ internal object BootstrapValidator {
             serviceVersion = attributes[SERVICE_VERSION],
             deploymentEnvironmentName = attributes[DEPLOYMENT_ENVIRONMENT_NAME],
             otherResourceAttributes = attributes - BUILDER_RESOURCE_ATTRIBUTES,
+            replay = configuration.replay,
         )
     }
 
@@ -239,6 +244,9 @@ object ElasticOtelReactNative {
                     setResourceInterceptor(resourceAttributesInterceptor(validated.otherResourceAttributes))
                 }
                 .build()
+                .also {
+                    validated.replay?.let(ElasticSessionReplay::configure)
+                }
         }
 
     @JvmStatic

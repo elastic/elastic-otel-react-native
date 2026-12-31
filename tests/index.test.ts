@@ -16,41 +16,76 @@
  * limitations under the License.
  */
 
-const mockNativeBridge = {
+const mockNativeBridge: Record<string, jest.Mock | undefined> = {
+  configureReplay: jest.fn(),
   emitLog: jest.fn(),
   endSpan: jest.fn(),
+  flushReplay: jest.fn(),
   getStatus: jest.fn(),
+  isReplayRecording: jest.fn(),
+  pauseReplay: jest.fn(),
   recordJavaScriptCrash: jest.fn(),
   recordWidgetClick: jest.fn(),
   recordWidgetScroll: jest.fn(),
+  resumeReplay: jest.fn(),
+  setScreenName: jest.fn(),
   startSpan: jest.fn(),
+  triggerErrorReplay: jest.fn(),
 };
+
+const mockPlatform = { OS: 'android' };
+const mockCodegenNativeComponent = jest.fn((name: string) => name);
 
 jest.mock('react-native', () => ({
   NativeModules: {
     ElasticOtelReactNative: mockNativeBridge,
   },
+  Platform: mockPlatform,
+  View: 'View',
+  codegenNativeComponent: mockCodegenNativeComponent,
 }));
 
+import React from 'react';
 import { NativeModules } from 'react-native';
 import {
   __createScrollHandler,
   __widgetContent,
   __wrapPressHandler,
   __wrapScrollHandler,
+  configureReplay,
   emitLog,
+  flushReplay,
   getStatus,
+  isReplayRecording,
+  pauseReplay,
+  REPLAY_MASK_TAG,
+  REPLAY_MASK_VIEW_NAME,
+  REPLAY_UNMASK_TAG,
+  REPLAY_UNMASK_VIEW_NAME,
+  ReplayMask,
+  ReplayUnmask,
   recordWidgetClick,
   recordWidgetScroll,
+  resumeReplay,
+  setScreenName,
   startSpan,
+  triggerErrorReplay,
 } from '../src';
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockNativeBridge.startSpan.mockResolvedValue('span-1');
-  mockNativeBridge.emitLog.mockResolvedValue(undefined);
-  mockNativeBridge.recordWidgetClick.mockResolvedValue(undefined);
-  mockNativeBridge.recordWidgetScroll.mockResolvedValue(undefined);
+  mockPlatform.OS = 'android';
+  mockNativeBridge.configureReplay!.mockResolvedValue(undefined);
+  mockNativeBridge.startSpan!.mockResolvedValue('span-1');
+  mockNativeBridge.emitLog!.mockResolvedValue(undefined);
+  mockNativeBridge.flushReplay!.mockResolvedValue(undefined);
+  mockNativeBridge.isReplayRecording!.mockResolvedValue(true);
+  mockNativeBridge.pauseReplay!.mockResolvedValue(undefined);
+  mockNativeBridge.recordWidgetClick!.mockResolvedValue(undefined);
+  mockNativeBridge.recordWidgetScroll!.mockResolvedValue(undefined);
+  mockNativeBridge.resumeReplay!.mockResolvedValue(undefined);
+  mockNativeBridge.setScreenName!.mockResolvedValue(undefined);
+  mockNativeBridge.triggerErrorReplay!.mockResolvedValue(true);
 });
 
 test('legacy and omitted span options create a root span', async () => {
@@ -676,4 +711,258 @@ test('scroll preserves an app-supplied undefined handler', () => {
     __wrapScrollHandler(undefined, 'AppList', ['items'], ['Items']),
   ).toBeUndefined();
   expect(mockNativeBridge.recordWidgetScroll).not.toHaveBeenCalled();
+});
+
+describe('session replay', () => {
+  test('configureReplay defaults to disabled with privacy-first masking enabled', async () => {
+    await configureReplay();
+
+    expect(mockNativeBridge.configureReplay).toHaveBeenCalledWith({
+      enabled: false,
+      sampleRate: 1,
+      maskAllText: true,
+      maskAllImages: true,
+      maskAllInputs: true,
+    });
+  });
+
+  test('configureReplay forwards full options including maskViewClasses and unmaskViewClasses', async () => {
+    await configureReplay({
+      enabled: true,
+      sampleRate: 0.5,
+      maskAllText: false,
+      maskAllImages: false,
+      maskAllInputs: false,
+      maskViewClasses: [
+        ' com.example.SensitiveCardView ',
+        'com.example.OtherCardView',
+      ],
+      unmaskViewClasses: ['com.example.PublicBadgeView'],
+      frameRate: 2,
+      scale: 0.75,
+      videoBitRate: 100000,
+      segmentDurationMs: 3000,
+      maxChunkBytes: 65536,
+    });
+
+    expect(mockNativeBridge.configureReplay).toHaveBeenCalledWith({
+      enabled: true,
+      sampleRate: 0.5,
+      maskAllText: false,
+      maskAllImages: false,
+      maskAllInputs: false,
+      maskViewClasses: [
+        'com.example.SensitiveCardView',
+        'com.example.OtherCardView',
+      ],
+      unmaskViewClasses: ['com.example.PublicBadgeView'],
+      frameRate: 2,
+      scale: 0.75,
+      videoBitRate: 100000,
+      segmentDurationMs: 3000,
+      maxChunkBytes: 65536,
+    });
+  });
+
+  test.each([
+    ['null', null],
+    ['array', []],
+    ['unknown key', { enabled: true, extra: 1 }],
+    ['unsupported format option', { format: 'mp4/h264' }],
+    ['unsupported webpQuality option', { webpQuality: 40 }],
+    ['unsupported errorSampleRate option', { errorSampleRate: 0.5 }],
+    [
+      'unsupported errorBufferDurationMs option',
+      { errorBufferDurationMs: 30000 },
+    ],
+    ['unsupported idleTimeoutSeconds option', { idleTimeoutSeconds: 120 }],
+    ['non-boolean enabled', { enabled: 'yes' }],
+    ['non-boolean maskAllText', { maskAllText: 1 }],
+    ['non-boolean maskAllImages', { maskAllImages: 'no' }],
+    ['non-boolean maskAllInputs', { maskAllInputs: 0 }],
+    ['non-array maskViewClasses', { maskViewClasses: 'MyView' }],
+    ['non-string entry in maskViewClasses', { maskViewClasses: [123] }],
+    ['blank entry in maskViewClasses', { maskViewClasses: ['  '] }],
+    ['non-array unmaskViewClasses', { unmaskViewClasses: {} }],
+    ['blank entry in unmaskViewClasses', { unmaskViewClasses: [''] }],
+    ['sampleRate < 0', { sampleRate: -0.1 }],
+    ['sampleRate > 1', { sampleRate: 1.5 }],
+    ['sampleRate NaN', { sampleRate: Number.NaN }],
+    ['frameRate non-int', { frameRate: 1.5 }],
+    ['frameRate out of range', { frameRate: 6 }],
+    ['scale out of range', { scale: 0.05 }],
+    ['videoBitRate <= 0', { videoBitRate: 0 }],
+    ['segmentDurationMs < 1000', { segmentDurationMs: 500 }],
+    ['maxChunkBytes < 1024', { maxChunkBytes: 512 }],
+  ])(
+    'configureReplay rejects %s without invoking native',
+    async (_name, input) => {
+      await expect(configureReplay(input as never)).rejects.toBeInstanceOf(
+        TypeError,
+      );
+      expect(mockNativeBridge.configureReplay).not.toHaveBeenCalled();
+    },
+  );
+
+  test('setScreenName forwards names and null and rejects blanks', async () => {
+    await setScreenName('CatalogScreen');
+    await setScreenName(null);
+
+    expect(mockNativeBridge.setScreenName).toHaveBeenNthCalledWith(
+      1,
+      'CatalogScreen',
+    );
+    expect(mockNativeBridge.setScreenName).toHaveBeenNthCalledWith(2, null);
+
+    for (const invalid of ['', '   ', 123, undefined]) {
+      await expect(setScreenName(invalid as never)).rejects.toBeInstanceOf(
+        TypeError,
+      );
+    }
+  });
+
+  test('lifecycle controls and triggerErrorReplay delegate to native', async () => {
+    await pauseReplay();
+    await resumeReplay();
+    await flushReplay();
+    await expect(isReplayRecording()).resolves.toBe(true);
+    await expect(triggerErrorReplay()).resolves.toBe(true);
+
+    expect(mockNativeBridge.pauseReplay).toHaveBeenCalledTimes(1);
+    expect(mockNativeBridge.resumeReplay).toHaveBeenCalledTimes(1);
+    expect(mockNativeBridge.flushReplay).toHaveBeenCalledTimes(1);
+    expect(mockNativeBridge.isReplayRecording).toHaveBeenCalledTimes(1);
+    expect(mockNativeBridge.triggerErrorReplay).toHaveBeenCalledTimes(1);
+  });
+
+  test('replay methods gracefully no-op when native bridge omits replay methods', async () => {
+    const saved = {
+      configureReplay: mockNativeBridge.configureReplay,
+      setScreenName: mockNativeBridge.setScreenName,
+      pauseReplay: mockNativeBridge.pauseReplay,
+      resumeReplay: mockNativeBridge.resumeReplay,
+      flushReplay: mockNativeBridge.flushReplay,
+      isReplayRecording: mockNativeBridge.isReplayRecording,
+      triggerErrorReplay: mockNativeBridge.triggerErrorReplay,
+    };
+    delete mockNativeBridge.configureReplay;
+    delete mockNativeBridge.setScreenName;
+    delete mockNativeBridge.pauseReplay;
+    delete mockNativeBridge.resumeReplay;
+    delete mockNativeBridge.flushReplay;
+    delete mockNativeBridge.isReplayRecording;
+    delete mockNativeBridge.triggerErrorReplay;
+
+    try {
+      await expect(configureReplay({ enabled: true })).resolves.toBeUndefined();
+      await expect(setScreenName('CatalogScreen')).resolves.toBeUndefined();
+      await expect(pauseReplay()).resolves.toBeUndefined();
+      await expect(resumeReplay()).resolves.toBeUndefined();
+      await expect(flushReplay()).resolves.toBeUndefined();
+      await expect(isReplayRecording()).resolves.toBe(false);
+      await expect(triggerErrorReplay()).resolves.toBe(false);
+      await expect(setScreenName('   ')).rejects.toBeInstanceOf(TypeError);
+    } finally {
+      Object.assign(mockNativeBridge, saved);
+    }
+  });
+
+  test('initialize forwards replay config and triggers replay flush on non-fatal JS errors', async () => {
+    type Handler = (error: unknown, isFatal?: boolean) => void;
+    let installed: Handler | undefined;
+    const previous = jest.fn();
+    (globalThis as Record<string, unknown>).ErrorUtils = {
+      getGlobalHandler: () => previous,
+      setGlobalHandler: (handler: Handler) => {
+        installed = handler;
+      },
+    };
+    mockNativeBridge.getStatus!.mockResolvedValue({ ready: true });
+
+    let sdk: typeof import('../src') | undefined;
+    jest.isolateModules(() => {
+      sdk = require('../src');
+    });
+
+    try {
+      await sdk!.initialize({
+        replay: {
+          enabled: true,
+          sampleRate: 0.5,
+          maskAllImages: false,
+          maskViewClasses: ['com.example.PinPadView'],
+        },
+      });
+
+      expect(mockNativeBridge.configureReplay).toHaveBeenCalledWith({
+        enabled: true,
+        sampleRate: 0.5,
+        maskAllText: true,
+        maskAllImages: false,
+        maskAllInputs: true,
+        maskViewClasses: ['com.example.PinPadView'],
+      });
+
+      const softError = new Error('handled boundary error');
+      installed!(softError, false);
+
+      expect(mockNativeBridge.triggerErrorReplay).toHaveBeenCalledTimes(1);
+      expect(mockNativeBridge.recordJavaScriptCrash).not.toHaveBeenCalled();
+      expect(previous).toHaveBeenCalledWith(softError, false);
+    } finally {
+      delete (globalThis as Record<string, unknown>).ErrorUtils;
+    }
+  });
+
+  test('ReplayMask and ReplayUnmask render native wrappers on Android and preserve testID', () => {
+    const child = React.createElement('Text', null, 'Secret');
+    const masked = ReplayMask({
+      style: { padding: 8 },
+      testID: 'account-balance-card',
+      collapsable: true,
+      children: child,
+    });
+    const unmasked = ReplayUnmask({
+      style: { padding: 4 },
+      testID: 'public-header',
+      children: child,
+    });
+
+    expect(REPLAY_MASK_TAG).toBe('elastic-replay-mask');
+    expect(REPLAY_UNMASK_TAG).toBe('elastic-replay-unmask');
+    expect(masked.type).toBe(REPLAY_MASK_VIEW_NAME);
+    expect(masked.props).toEqual({
+      style: { padding: 8 },
+      testID: 'account-balance-card',
+      children: child,
+      collapsable: false,
+    });
+    expect(unmasked.type).toBe(REPLAY_UNMASK_VIEW_NAME);
+    expect(unmasked.props).toEqual({
+      style: { padding: 4 },
+      testID: 'public-header',
+      children: child,
+      collapsable: false,
+    });
+  });
+
+  test('ReplayMask and ReplayUnmask fall back to View on non-Android platforms', () => {
+    mockPlatform.OS = 'ios';
+    const child = React.createElement('Text', null, 'Content');
+    const masked = ReplayMask({ testID: 'secret-card', children: child });
+    const unmasked = ReplayUnmask({ testID: 'public-card', children: child });
+
+    expect(masked.type).toBe('View');
+    expect(masked.props).toEqual({
+      testID: 'secret-card',
+      children: child,
+      collapsable: false,
+    });
+    expect(unmasked.type).toBe('View');
+    expect(unmasked.props).toEqual({
+      testID: 'public-card',
+      children: child,
+      collapsable: false,
+    });
+  });
 });
