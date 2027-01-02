@@ -16,7 +16,68 @@
  * limitations under the License.
  */
 
-import { NativeModules } from 'react-native';
+import React, {
+  type ComponentType,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import { NativeModules, Platform, View } from 'react-native';
+import ElasticReplayMaskViewNativeComponent from './ElasticReplayMaskViewNativeComponent';
+import ElasticReplayUnmaskViewNativeComponent from './ElasticReplayUnmaskViewNativeComponent';
+
+export const REPLAY_MASK_TAG = 'elastic-replay-mask';
+export const REPLAY_UNMASK_TAG = 'elastic-replay-unmask';
+export const REPLAY_MASK_VIEW_NAME = 'ElasticReplayMaskView';
+export const REPLAY_UNMASK_VIEW_NAME = 'ElasticReplayUnmaskView';
+
+export type ReplayOptions = {
+  /** Feature flag for session replay. Defaults to `false`. */
+  enabled?: boolean;
+  /** Fraction of sessions to record (0..1). Defaults to `1`. */
+  sampleRate?: number;
+  /** Mask text views by default. Defaults to `true`. */
+  maskAllText?: boolean;
+  /** Mask image views by default. Defaults to `true`. */
+  maskAllImages?: boolean;
+  /** Mask text input views by default. Defaults to `true`. */
+  maskAllInputs?: boolean;
+  /** Additional native view class names to mask. */
+  maskViewClasses?: readonly string[];
+  /** Native view class names whose default `maskAll*` masking is suppressed. */
+  unmaskViewClasses?: readonly string[];
+  /** Target capture frame rate in frames per second (1..5). */
+  frameRate?: number;
+  /** Downscale factor applied to captured bitmaps (0.1..1.0). */
+  scale?: number;
+  /** Target H.264 bitrate in bits per second. */
+  videoBitRate?: number;
+  /** Target video segment duration in milliseconds (>= 1000). */
+  segmentDurationMs?: number;
+  /** Maximum UTF-8 payload size in bytes per replay log chunk (>= 1024). */
+  maxChunkBytes?: number;
+};
+
+type NormalizedReplayOptions = {
+  enabled: boolean;
+  sampleRate: number;
+  maskAllText: boolean;
+  maskAllImages: boolean;
+  maskAllInputs: boolean;
+  maskViewClasses?: string[];
+  unmaskViewClasses?: string[];
+  frameRate?: number;
+  scale?: number;
+  videoBitRate?: number;
+  segmentDurationMs?: number;
+  maxChunkBytes?: number;
+};
+
+export type ReplayMaskProps = {
+  children?: ReactNode;
+  style?: unknown;
+  testID?: string;
+  [prop: string]: unknown;
+};
 
 type NativeBridge = {
   getStatus(): Promise<OtelStatus>;
@@ -45,6 +106,14 @@ type NativeBridge = {
     widgetName: string | null,
     timestamp: number,
   ): Promise<void>;
+
+  configureReplay?(options: NormalizedReplayOptions): Promise<void>;
+  setScreenName?(screenName: string | null): Promise<void>;
+  pauseReplay?(): Promise<void>;
+  resumeReplay?(): Promise<void>;
+  flushReplay?(): Promise<void>;
+  isReplayRecording?(): Promise<boolean>;
+  triggerErrorReplay?(): Promise<boolean>;
 };
 
 function bridge(): NativeBridge {
@@ -72,6 +141,11 @@ export type InitializeOptions = {
    * Defaults to `true`.
    */
   captureErrors?: boolean;
+  /**
+   * Feature-flagged session replay configuration. Disabled (`enabled: false`)
+   * by default.
+   */
+  replay?: ReplayOptions;
 };
 
 export type StartSpanOptions = {
@@ -102,6 +176,23 @@ function isPlainObject(value: unknown): value is object {
 
 export type RecordWidgetScrollOptions = RecordWidgetClickOptions;
 
+const MAX_INT32 = 0x7fffffff;
+
+const REPLAY_OPTION_KEYS = new Set([
+  'enabled',
+  'sampleRate',
+  'maskAllText',
+  'maskAllImages',
+  'maskAllInputs',
+  'maskViewClasses',
+  'unmaskViewClasses',
+  'frameRate',
+  'scale',
+  'videoBitRate',
+  'segmentDurationMs',
+  'maxChunkBytes',
+]);
+
 function optionalHandle(
   options: unknown,
   key: 'parentSpanHandle' | 'spanHandle',
@@ -128,6 +219,142 @@ function optionalHandle(
   return handle;
 }
 
+function optionalFiniteRange(
+  values: Record<string, unknown>,
+  key: string,
+  min: number,
+  max: number,
+): number | undefined {
+  const value = values[key];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    value < min ||
+    value > max
+  ) {
+    throw new TypeError(
+      `${key} must be a finite number between ${min} and ${max}.`,
+    );
+  }
+  return value;
+}
+
+function optionalIntRange(
+  values: Record<string, unknown>,
+  key: string,
+  min: number,
+  max: number = Number.MAX_SAFE_INTEGER,
+): number | undefined {
+  const value = values[key];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value < min ||
+    value > max
+  ) {
+    throw new TypeError(
+      max === Number.MAX_SAFE_INTEGER
+        ? `${key} must be an integer >= ${min}.`
+        : `${key} must be an integer between ${min} and ${max}.`,
+    );
+  }
+  return value;
+}
+
+function optionalClassNameList(
+  values: Record<string, unknown>,
+  key: 'maskViewClasses' | 'unmaskViewClasses',
+): string[] | undefined {
+  const value = values[key];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw new TypeError(`${key} must be an array of non-blank class names.`);
+  }
+  const normalized: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string' || entry.trim() === '') {
+      throw new TypeError(`${key} must contain only non-blank class names.`);
+    }
+    normalized.push(entry.trim());
+  }
+  return normalized;
+}
+
+function normalizeReplayOptions(options: unknown): NormalizedReplayOptions {
+  if (options === undefined) {
+    return {
+      enabled: false,
+      sampleRate: 1,
+      maskAllText: true,
+      maskAllImages: true,
+      maskAllInputs: true,
+    };
+  }
+  if (!isPlainObject(options)) {
+    throw new TypeError('Replay options must be a plain object.');
+  }
+  for (const key of Object.keys(options)) {
+    if (!REPLAY_OPTION_KEYS.has(key)) {
+      throw new TypeError(`Replay options contain an unknown key: ${key}.`);
+    }
+  }
+
+  const values = options as Record<string, unknown>;
+  const enabled = values.enabled ?? false;
+  if (typeof enabled !== 'boolean') {
+    throw new TypeError('enabled must be a boolean when provided.');
+  }
+  const maskAllText = values.maskAllText ?? true;
+  if (typeof maskAllText !== 'boolean') {
+    throw new TypeError('maskAllText must be a boolean when provided.');
+  }
+  const maskAllImages = values.maskAllImages ?? true;
+  if (typeof maskAllImages !== 'boolean') {
+    throw new TypeError('maskAllImages must be a boolean when provided.');
+  }
+  const maskAllInputs = values.maskAllInputs ?? true;
+  if (typeof maskAllInputs !== 'boolean') {
+    throw new TypeError('maskAllInputs must be a boolean when provided.');
+  }
+
+  const sampleRate = optionalFiniteRange(values, 'sampleRate', 0, 1) ?? 1;
+  const maskViewClasses = optionalClassNameList(values, 'maskViewClasses');
+  const unmaskViewClasses = optionalClassNameList(values, 'unmaskViewClasses');
+  const frameRate = optionalIntRange(values, 'frameRate', 1, 5);
+  const scale = optionalFiniteRange(values, 'scale', 0.1, 1.0);
+  const videoBitRate = optionalIntRange(values, 'videoBitRate', 1, MAX_INT32);
+  const segmentDurationMs = optionalIntRange(values, 'segmentDurationMs', 1000);
+  const maxChunkBytes = optionalIntRange(
+    values,
+    'maxChunkBytes',
+    1024,
+    MAX_INT32,
+  );
+
+  return {
+    enabled,
+    sampleRate,
+    maskAllText,
+    maskAllImages,
+    maskAllInputs,
+    ...(maskViewClasses === undefined ? {} : { maskViewClasses }),
+    ...(unmaskViewClasses === undefined ? {} : { unmaskViewClasses }),
+    ...(frameRate === undefined ? {} : { frameRate }),
+    ...(scale === undefined ? {} : { scale }),
+    ...(videoBitRate === undefined ? {} : { videoBitRate }),
+    ...(segmentDurationMs === undefined ? {} : { segmentDurationMs }),
+    ...(maxChunkBytes === undefined ? {} : { maxChunkBytes }),
+  };
+}
+
 type GlobalErrorHandler = (error: unknown, isFatal?: boolean) => void;
 
 // React Native defines this global in every supported version; the type is
@@ -138,23 +365,36 @@ declare const ErrorUtils: {
 };
 
 let errorCaptureInstalled = false;
+let replayConfiguredEnabled = false;
 
-function initializeOptions(options: unknown): { captureErrors: boolean } {
+function initializeOptions(options: unknown): {
+  captureErrors: boolean;
+  replay?: NormalizedReplayOptions;
+} {
   if (options === undefined) {
     return { captureErrors: true };
   }
   if (!isPlainObject(options)) {
     throw new TypeError('Initialize options must be a plain object.');
   }
-  if (Object.keys(options).some((key) => key !== 'captureErrors')) {
-    throw new TypeError('Initialize options may contain only captureErrors.');
+  if (
+    Object.keys(options).some(
+      (key) => key !== 'captureErrors' && key !== 'replay',
+    )
+  ) {
+    throw new TypeError(
+      'Initialize options may contain only captureErrors and replay.',
+    );
   }
 
-  const { captureErrors } = options as Record<string, unknown>;
+  const { captureErrors, replay } = options as Record<string, unknown>;
   if (captureErrors !== undefined && typeof captureErrors !== 'boolean') {
     throw new TypeError('captureErrors must be a boolean when provided.');
   }
-  return { captureErrors: captureErrors ?? true };
+  return {
+    captureErrors: captureErrors ?? true,
+    ...(replay === undefined ? {} : { replay: normalizeReplayOptions(replay) }),
+  };
 }
 
 function attempt<T>(read: () => T, fallback: T): T {
@@ -206,6 +446,15 @@ function installErrorCapture(): void {
       } catch {
         // Recording must never change what happens to the app.
       }
+    } else if (replayConfiguredEnabled) {
+      try {
+        const trigger = bridge().triggerErrorReplay;
+        if (typeof trigger === 'function') {
+          void trigger().catch(() => {});
+        }
+      } catch {
+        // Replay flush must never change what happens to the app.
+      }
     }
     previous(error, isFatal);
   });
@@ -218,16 +467,138 @@ function installErrorCapture(): void {
  * `AppRegistry.registerComponent`.
  */
 export async function initialize(options?: InitializeOptions): Promise<void> {
-  const { captureErrors } = initializeOptions(options);
+  const { captureErrors, replay } = initializeOptions(options);
   const status = await getStatus();
   if (!status.ready) {
     throw new Error(
       '@elastic/otel-react-native native bootstrap has not run. Initialize the native SDK at app start.',
     );
   }
+  if (replay !== undefined) {
+    await applyReplayConfiguration(replay);
+  } else {
+    replayConfiguredEnabled = await isReplayRecording().catch(() => false);
+  }
   if (captureErrors) {
     installErrorCapture();
   }
+}
+
+async function applyReplayConfiguration(
+  normalized: NormalizedReplayOptions,
+): Promise<void> {
+  const nativeBridge = bridge();
+  if (typeof nativeBridge.configureReplay !== 'function') {
+    replayConfiguredEnabled = false;
+    return;
+  }
+  await nativeBridge.configureReplay(normalized);
+  replayConfiguredEnabled = normalized.enabled;
+}
+
+/**
+ * Configures session replay on supported native platforms (currently Android).
+ * Disabled (`enabled: false`) by default.
+ */
+export async function configureReplay(options?: ReplayOptions): Promise<void> {
+  const normalized = normalizeReplayOptions(options);
+  await applyReplayConfiguration(normalized);
+}
+
+/**
+ * Sets or clears (`null`) the current logical screen name attached to session
+ * replay events.
+ */
+export async function setScreenName(name: string | null): Promise<void> {
+  if (name !== null && (typeof name !== 'string' || name.trim() === '')) {
+    throw new TypeError('screenName must be a non-blank string or null.');
+  }
+  const nativeBridge = bridge();
+  if (typeof nativeBridge.setScreenName === 'function') {
+    await nativeBridge.setScreenName(name);
+  }
+}
+
+export async function pauseReplay(): Promise<void> {
+  const nativeBridge = bridge();
+  if (typeof nativeBridge.pauseReplay === 'function') {
+    await nativeBridge.pauseReplay();
+  }
+}
+
+export async function resumeReplay(): Promise<void> {
+  const nativeBridge = bridge();
+  if (typeof nativeBridge.resumeReplay === 'function') {
+    await nativeBridge.resumeReplay();
+  }
+}
+
+export async function flushReplay(): Promise<void> {
+  const nativeBridge = bridge();
+  if (typeof nativeBridge.flushReplay === 'function') {
+    await nativeBridge.flushReplay();
+  }
+}
+
+export async function isReplayRecording(): Promise<boolean> {
+  const nativeBridge = bridge();
+  if (typeof nativeBridge.isReplayRecording !== 'function') {
+    return false;
+  }
+  return nativeBridge.isReplayRecording();
+}
+
+/**
+ * Flushes buffered replay frames/segments on an error trigger. Returns whether
+ * replay is actively recording.
+ */
+export async function triggerErrorReplay(): Promise<boolean> {
+  const nativeBridge = bridge();
+  if (typeof nativeBridge.triggerErrorReplay !== 'function') {
+    return false;
+  }
+  return nativeBridge.triggerErrorReplay();
+}
+
+const NativeReplayMaskView =
+  ElasticReplayMaskViewNativeComponent as unknown as ComponentType<
+    Record<string, unknown>
+  >;
+const NativeReplayUnmaskView =
+  ElasticReplayUnmaskViewNativeComponent as unknown as ComponentType<
+    Record<string, unknown>
+  >;
+const FallbackReplayView = View as unknown as ComponentType<
+  Record<string, unknown>
+>;
+
+/**
+ * Marks its subtree as masked in session replay captures via the native
+ * `ElasticReplayMaskView` wrapper on Android without overloading `testID`.
+ * Falls back to a plain `View` on platforms without native replay wrappers.
+ */
+export function ReplayMask(props: ReplayMaskProps): ReactElement {
+  const Component =
+    Platform.OS === 'android' ? NativeReplayMaskView : FallbackReplayView;
+  return React.createElement(Component, {
+    ...props,
+    collapsable: false,
+  } as Record<string, unknown>);
+}
+
+/**
+ * Opts its subtree out of automatic text/image/input masking in session replay
+ * captures via the native `ElasticReplayUnmaskView` wrapper on Android
+ * (password fields and opaque surfaces still remain masked). Falls back to a
+ * plain `View` on platforms without native replay wrappers.
+ */
+export function ReplayUnmask(props: ReplayMaskProps): ReactElement {
+  const Component =
+    Platform.OS === 'android' ? NativeReplayUnmaskView : FallbackReplayView;
+  return React.createElement(Component, {
+    ...props,
+    collapsable: false,
+  } as Record<string, unknown>);
 }
 
 export function getStatus(): Promise<OtelStatus> {

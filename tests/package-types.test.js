@@ -22,18 +22,72 @@ const ts = require('@typescript/typescript6');
 const root = path.resolve(__dirname, '..');
 const fileName = path.join(root, 'tests', 'consumer-types.ts');
 const source = `
-import { getStatus, startSpan, endSpan, emitLog, recordWidgetClick, recordWidgetScroll } from '@elastic/otel-react-native';
+import {
+  configureReplay,
+  emitLog,
+  endSpan,
+  flushReplay,
+  getStatus,
+  initialize,
+  isReplayRecording,
+  pauseReplay,
+  REPLAY_MASK_TAG,
+  REPLAY_MASK_VIEW_NAME,
+  REPLAY_UNMASK_TAG,
+  REPLAY_UNMASK_VIEW_NAME,
+  ReplayMask,
+  ReplayUnmask,
+  recordWidgetClick,
+  recordWidgetScroll,
+  resumeReplay,
+  setScreenName,
+  startSpan,
+  triggerErrorReplay,
+} from '@elastic/otel-react-native';
 import type { PluginOptions } from '@elastic/otel-react-native/babel-plugin';
 
 export async function telemetry() {
   const status: { ready: boolean } = await getStatus();
+  await initialize({
+    captureErrors: true,
+    replay: {
+      enabled: true,
+      sampleRate: 1,
+      maskAllText: true,
+      maskAllImages: true,
+      maskAllInputs: true,
+      maskViewClasses: ['com.example.SecretView'],
+      unmaskViewClasses: ['com.example.PublicView'],
+    },
+  });
+  await configureReplay({ enabled: false, videoBitRate: 75000, segmentDurationMs: 15000 });
+  await setScreenName('HomeScreen');
+  await setScreenName(null);
+  await pauseReplay();
+  await resumeReplay();
+  await flushReplay();
+  const recording: boolean = await isReplayRecording();
+  const triggered: boolean = await triggerErrorReplay();
+  const masked = ReplayMask({ style: { padding: 8 }, testID: 'secret-card' });
+  const unmasked = ReplayUnmask({ testID: 'public-header' });
+  const tags: [string, string, string, string] = [
+    REPLAY_MASK_TAG,
+    REPLAY_UNMASK_TAG,
+    REPLAY_MASK_VIEW_NAME,
+    REPLAY_UNMASK_VIEW_NAME,
+  ];
   const handle: string = await startSpan('screen', { parentSpanHandle: 'parent' });
   await emitLog('screen opened', 'info', { spanHandle: handle });
   await recordWidgetClick({ widgetId: 'save', widgetName: 'Save', timestamp: 123 });
   await recordWidgetScroll({ widgetId: 'items', widgetName: 'Items', timestamp: 123 });
   await endSpan(handle);
-  return status;
+  return { status, recording, triggered, masked, unmasked, tags };
 }
+
+// @ts-expect-error unsupported replay option
+configureReplay({ format: 'mp4/h264' });
+// @ts-expect-error maskViewClasses must be a string array
+configureReplay({ maskViewClasses: 'com.example.SecretView' });
 
 // @ts-expect-error severity must be a supported level
 emitLog('screen opened', 'verbose');
