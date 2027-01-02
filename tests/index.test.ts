@@ -474,6 +474,7 @@ describe('initialize', () => {
       setGlobalHandler,
     };
     mockNativeBridge.getStatus.mockResolvedValue({ ready: true });
+    mockNativeBridge.isReplayRecording!.mockResolvedValue(false);
     mockNativeBridge.recordJavaScriptCrash.mockImplementation(() => {
       calls.push('bridge');
       return true;
@@ -525,6 +526,7 @@ describe('initialize', () => {
     installed!(new Error('unflagged'));
 
     expect(mockNativeBridge.recordJavaScriptCrash).not.toHaveBeenCalled();
+    expect(mockNativeBridge.triggerErrorReplay).not.toHaveBeenCalled();
     expect(previousHandler).toHaveBeenCalledTimes(2);
   });
 
@@ -792,8 +794,10 @@ describe('session replay', () => {
     ['frameRate out of range', { frameRate: 6 }],
     ['scale out of range', { scale: 0.05 }],
     ['videoBitRate <= 0', { videoBitRate: 0 }],
+    ['videoBitRate > int32 max', { videoBitRate: 2147483648 }],
     ['segmentDurationMs < 1000', { segmentDurationMs: 500 }],
     ['maxChunkBytes < 1024', { maxChunkBytes: 512 }],
+    ['maxChunkBytes > int32 max', { maxChunkBytes: 2147483648 }],
   ])(
     'configureReplay rejects %s without invoking native',
     async (_name, input) => {
@@ -909,6 +913,83 @@ describe('session replay', () => {
       expect(mockNativeBridge.triggerErrorReplay).toHaveBeenCalledTimes(1);
       expect(mockNativeBridge.recordJavaScriptCrash).not.toHaveBeenCalled();
       expect(previous).toHaveBeenCalledWith(softError, false);
+    } finally {
+      delete (globalThis as Record<string, unknown>).ErrorUtils;
+    }
+  });
+
+  test('initialize without replay option honors native-enabled replay for non-fatal JS errors', async () => {
+    type Handler = (error: unknown, isFatal?: boolean) => void;
+    let installed: Handler | undefined;
+    const previous = jest.fn();
+    (globalThis as Record<string, unknown>).ErrorUtils = {
+      getGlobalHandler: () => previous,
+      setGlobalHandler: (handler: Handler) => {
+        installed = handler;
+      },
+    };
+    mockNativeBridge.getStatus!.mockResolvedValue({ ready: true });
+    mockNativeBridge.isReplayRecording!.mockResolvedValue(true);
+
+    let sdk: typeof import('../src') | undefined;
+    jest.isolateModules(() => {
+      sdk = require('../src');
+    });
+
+    try {
+      await sdk!.initialize();
+
+      const softError = new Error('native-enabled replay error');
+      installed!(softError, false);
+
+      expect(mockNativeBridge.configureReplay).not.toHaveBeenCalled();
+      expect(mockNativeBridge.triggerErrorReplay).toHaveBeenCalledTimes(1);
+      expect(previous).toHaveBeenCalledWith(softError, false);
+    } finally {
+      delete (globalThis as Record<string, unknown>).ErrorUtils;
+    }
+  });
+
+  test('failed native configureReplay leaves previous replay enabled flag intact', async () => {
+    type Handler = (error: unknown, isFatal?: boolean) => void;
+    let installed: Handler | undefined;
+    const previous = jest.fn();
+    (globalThis as Record<string, unknown>).ErrorUtils = {
+      getGlobalHandler: () => previous,
+      setGlobalHandler: (handler: Handler) => {
+        installed = handler;
+      },
+    };
+    mockNativeBridge.getStatus!.mockResolvedValue({ ready: true });
+
+    let sdk: typeof import('../src') | undefined;
+    jest.isolateModules(() => {
+      sdk = require('../src');
+    });
+
+    try {
+      await sdk!.initialize({ replay: { enabled: true } });
+
+      mockNativeBridge.configureReplay!.mockRejectedValueOnce(
+        new Error('native rejected'),
+      );
+      await expect(sdk!.configureReplay({ enabled: false })).rejects.toThrow(
+        'native rejected',
+      );
+
+      installed!(new Error('still recording'), false);
+      expect(mockNativeBridge.triggerErrorReplay).toHaveBeenCalledTimes(1);
+
+      await sdk!.configureReplay({ enabled: false });
+      mockNativeBridge.configureReplay!.mockRejectedValueOnce(
+        new Error('native rejected enable'),
+      );
+      await expect(sdk!.configureReplay({ enabled: true })).rejects.toThrow(
+        'native rejected enable',
+      );
+
+      installed!(new Error('still disabled'), false);
+      expect(mockNativeBridge.triggerErrorReplay).toHaveBeenCalledTimes(1);
     } finally {
       delete (globalThis as Record<string, unknown>).ErrorUtils;
     }

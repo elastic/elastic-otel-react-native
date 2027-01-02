@@ -104,11 +104,45 @@ internal object ReactNativeReplayMaskingClasses {
         userUnmaskClassNames: List<String>,
         classResolver: (String) -> Class<out View>? = ::resolveViewClass,
     ): Pair<Set<Class<out View>>, Set<Class<out View>>> {
-        val unmaskClasses = LinkedHashSet<Class<out View>>()
-        for (name in userUnmaskClassNames) {
-            classResolver(name)?.let { unmaskClasses.add(it) }
-        }
+        val userMaskClasses = userMaskClassNames.mapNotNull(classResolver)
+        val userUnmaskClasses = userUnmaskClassNames.mapNotNull(classResolver)
+        return resolveClasses(
+            maskAllText = maskAllText,
+            maskAllImages = maskAllImages,
+            maskAllInputs = maskAllInputs,
+            userMaskClasses = userMaskClasses,
+            userUnmaskClasses = userUnmaskClasses,
+            classResolver = classResolver,
+        )
+    }
 
+    fun normalize(
+        configuration: ReplayConfiguration,
+        classResolver: (String) -> Class<out View>? = ::resolveViewClass,
+    ): ReplayConfiguration {
+        val (maskViewClasses, unmaskViewClasses) = resolveClasses(
+            maskAllText = configuration.maskAllText,
+            maskAllImages = configuration.maskAllImages,
+            maskAllInputs = configuration.maskAllInputs,
+            userMaskClasses = configuration.maskViewClasses,
+            userUnmaskClasses = configuration.unmaskViewClasses,
+            classResolver = classResolver,
+        )
+        return configuration.toBuilder()
+            .setMaskViewClasses(maskViewClasses)
+            .setUnmaskViewClasses(unmaskViewClasses)
+            .build()
+    }
+
+    private fun resolveClasses(
+        maskAllText: Boolean,
+        maskAllImages: Boolean,
+        maskAllInputs: Boolean,
+        userMaskClasses: Collection<Class<out View>>,
+        userUnmaskClasses: Collection<Class<out View>>,
+        classResolver: (String) -> Class<out View>?,
+    ): Pair<Set<Class<out View>>, Set<Class<out View>>> {
+        val unmaskClasses = LinkedHashSet(userUnmaskClasses)
         val maskClasses = LinkedHashSet<Class<out View>>()
 
         // Auto-registered RN classes yield to explicit user unmaskViewClasses because
@@ -128,9 +162,7 @@ internal object ReactNativeReplayMaskingClasses {
         for (name in OPAQUE_WEBVIEW_CLASS_NAMES) {
             classResolver(name)?.let { maskClasses.add(it) }
         }
-        for (name in userMaskClassNames) {
-            classResolver(name)?.let { maskClasses.add(it) }
-        }
+        maskClasses.addAll(userMaskClasses)
 
         return maskClasses to unmaskClasses
     }
@@ -326,10 +358,12 @@ internal class SessionReplay(
 
     fun triggerErrorReplay(): Boolean {
         val otel = openTelemetry()
-        val recording = backend.isRecording()
+        if (!backend.isRecording()) {
+            return false
+        }
         backend.flush()
         forceFlushLogs(otel)
-        return recording
+        return true
     }
 
     // Never throw on the fatal JS crash path so replay flush cannot disrupt crash reporting.

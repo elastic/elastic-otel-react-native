@@ -38,6 +38,12 @@ import com.facebook.react.views.image.ReactImageView
 import com.facebook.react.views.text.ReactTextView
 import com.facebook.react.views.textinput.ReactEditText
 import io.opentelemetry.api.OpenTelemetry
+import io.opentelemetry.context.Context as OtelContext
+import io.opentelemetry.sdk.OpenTelemetrySdk
+import io.opentelemetry.sdk.common.CompletableResultCode
+import io.opentelemetry.sdk.logs.LogRecordProcessor
+import io.opentelemetry.sdk.logs.ReadWriteLogRecord
+import io.opentelemetry.sdk.logs.SdkLoggerProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -306,8 +312,19 @@ class SessionReplayTest {
     }
 
     @Test
-    fun bootstrapValidatorPreservesOptionalReplayConfiguration() {
-        val replayConfig = ReplayConfiguration.builder().setEnabled(true).build()
+    fun bootstrapValidatorNormalizesOptionalReplayConfigurationWithRnMaskingClasses() {
+        val preparedLayoutTextViewClass = ReactNativeReplayMaskingClasses.resolveViewClass(
+            "com.facebook.react.views.text.PreparedLayoutTextView",
+        )!!
+        val replayConfig = ReplayConfiguration.builder()
+            .setEnabled(true)
+            .setSampleRate(0.5)
+            .setMaskAllText(true)
+            .setMaskAllImages(true)
+            .setMaskAllInputs(true)
+            .setMaskViewClasses(setOf(CustomSensitiveView::class.java))
+            .setUnmaskViewClasses(setOf(ReactTextView::class.java, CustomPublicView::class.java))
+            .build()
         val validated = BootstrapValidator.validate(
             BootstrapConfiguration(
                 exportUrl = "https://ingest.example.com",
@@ -316,7 +333,22 @@ class SessionReplayTest {
             ),
         )
 
-        assertEquals(replayConfig, validated.replay)
+        val normalized = validated.replay!!
+        assertTrue(normalized.enabled)
+        assertEquals(0.5, normalized.sampleRate, 0.0)
+        assertEquals(
+            setOf(
+                preparedLayoutTextViewClass,
+                ReactEditText::class.java,
+                ReactImageView::class.java,
+                CustomSensitiveView::class.java,
+            ),
+            normalized.maskViewClasses,
+        )
+        assertEquals(
+            setOf(ReactTextView::class.java, CustomPublicView::class.java),
+            normalized.unmaskViewClasses,
+        )
     }
 
     @Test
@@ -333,14 +365,28 @@ class SessionReplayTest {
 
     @Test
     fun lifecycleAndErrorReplayForwardToBackend() {
+        var logFlushCount = 0
+        val countingProcessor = object : LogRecordProcessor {
+            override fun onEmit(context: OtelContext, logRecord: ReadWriteLogRecord) = Unit
+
+            override fun forceFlush(): CompletableResultCode {
+                logFlushCount += 1
+                return CompletableResultCode.ofSuccess()
+            }
+        }
+        val otelSdk = OpenTelemetrySdk.builder()
+            .setLoggerProvider(SdkLoggerProvider.builder().addLogRecordProcessor(countingProcessor).build())
+            .build()
         val backend = FakeReplayBackend()
-        val replay = SessionReplay(openTelemetry = { OpenTelemetry.noop() }, backend = backend)
+        val replay = SessionReplay(openTelemetry = { otelSdk }, backend = backend)
 
         replay.pause()
         replay.resume()
         replay.flush()
         assertFalse(replay.isRecording())
         assertFalse(replay.triggerErrorReplay())
+        assertEquals(1, backend.flushCount)
+        assertEquals(0, logFlushCount)
 
         backend.recording = true
         assertTrue(replay.isRecording())
@@ -348,7 +394,8 @@ class SessionReplayTest {
 
         assertEquals(1, backend.pauseCount)
         assertEquals(1, backend.resumeCount)
-        assertEquals(3, backend.flushCount)
+        assertEquals(2, backend.flushCount)
+        assertEquals(1, logFlushCount)
     }
 
     @Test

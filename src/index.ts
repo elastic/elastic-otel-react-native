@@ -176,6 +176,8 @@ function isPlainObject(value: unknown): value is object {
 
 export type RecordWidgetScrollOptions = RecordWidgetClickOptions;
 
+const MAX_INT32 = 0x7fffffff;
+
 const REPLAY_OPTION_KEYS = new Set([
   'enabled',
   'sampleRate',
@@ -328,9 +330,14 @@ function normalizeReplayOptions(options: unknown): NormalizedReplayOptions {
   const unmaskViewClasses = optionalClassNameList(values, 'unmaskViewClasses');
   const frameRate = optionalIntRange(values, 'frameRate', 1, 5);
   const scale = optionalFiniteRange(values, 'scale', 0.1, 1.0);
-  const videoBitRate = optionalIntRange(values, 'videoBitRate', 1);
+  const videoBitRate = optionalIntRange(values, 'videoBitRate', 1, MAX_INT32);
   const segmentDurationMs = optionalIntRange(values, 'segmentDurationMs', 1000);
-  const maxChunkBytes = optionalIntRange(values, 'maxChunkBytes', 1024);
+  const maxChunkBytes = optionalIntRange(
+    values,
+    'maxChunkBytes',
+    1024,
+    MAX_INT32,
+  );
 
   return {
     enabled,
@@ -469,6 +476,8 @@ export async function initialize(options?: InitializeOptions): Promise<void> {
   }
   if (replay !== undefined) {
     await applyReplayConfiguration(replay);
+  } else {
+    replayConfiguredEnabled = await isReplayRecording().catch(() => false);
   }
   if (captureErrors) {
     installErrorCapture();
@@ -483,8 +492,8 @@ async function applyReplayConfiguration(
     replayConfiguredEnabled = false;
     return;
   }
-  replayConfiguredEnabled = normalized.enabled;
   await nativeBridge.configureReplay(normalized);
+  replayConfiguredEnabled = normalized.enabled;
 }
 
 /**

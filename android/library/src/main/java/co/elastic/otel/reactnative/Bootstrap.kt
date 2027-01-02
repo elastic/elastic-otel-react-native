@@ -137,7 +137,7 @@ internal object BootstrapValidator {
             serviceVersion = attributes[SERVICE_VERSION],
             deploymentEnvironmentName = attributes[DEPLOYMENT_ENVIRONMENT_NAME],
             otherResourceAttributes = attributes - BUILDER_RESOURCE_ATTRIBUTES,
-            replay = configuration.replay,
+            replay = configuration.replay?.let(ReactNativeReplayMaskingClasses::normalize),
         )
     }
 
